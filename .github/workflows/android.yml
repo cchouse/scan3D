@@ -20,7 +20,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
+      # L'Android SDK est déjà installé sur les machines GitHub (ANDROID_HOME) : rien à ajouter
 
       - uses: gradle/actions/setup-gradle@v4
         with:
