@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>B-Scan</title>
+<script type="importmap">
+{ "imports": { "three": "/static/vendor/three/build/three.module.js",
+               "three/addons/": "/static/vendor/three/addons/" } }
+</script>
+<style>
+  :root { --bg:#14171c; --panel:#1e232b; --line:#2f3743; --text:#e8ecf1; --muted:#9aa5b4; --accent:#4cc2a0; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  button, input, select { font:inherit; color:var(--text); background:var(--panel);
+    border:1px solid var(--line); border-radius:8px; padding:8px 12px; }
+  button { cursor:pointer; } button.on { background:var(--accent); color:#06231b; border-color:var(--accent); }
+  button:disabled { opacity:.5; cursor:default; }
+  #app { display:flex; flex-direction:column; height:100%; padding-top:env(safe-area-inset-top); }
+  header { display:flex; align-items:center; gap:10px; padding:8px 12px; border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  header a { color:var(--accent); text-decoration:none; }
+  #list, #login, #status { padding:16px; max-width:640px; width:100%; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:10px;
+    display:block; color:inherit; text-decoration:none; }
+  .muted { color:var(--muted); font-size:14px; }
+  #stage { position:relative; flex:1; min-height:0; }
+  #canvas { position:absolute; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+  #label { position:absolute; transform:translate(-50%,-130%); background:rgba(0,0,0,.8); padding:4px 8px;
+    border-radius:6px; font-size:14px; pointer-events:none; white-space:nowrap; }
+  #tools { display:flex; flex-wrap:wrap; gap:8px; padding:8px 12px calc(8px + env(safe-area-inset-bottom));
+    border-top:1px solid var(--line); align-items:center; }
+  #info { padding:0 12px 8px; font-size:14px; color:var(--muted); }
+  details { padding:0 12px 8px; } summary { cursor:pointer; padding:6px 0; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:6px 0; }
+  .row input[type=number] { width:110px; }
+  #report { white-space:pre-wrap; font-size:13px; color:var(--muted); }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <a id="back" href="/viewer" class="hidden">&larr; Scans</a>
+    <h1 id="title">B-Scan</h1>
+  </header>
+
+  <div id="login" class="hidden">
+    <h2>Connexion</h2>
+    <p class="muted">Saisis le jeton affiché par le serveur au démarrage.</p>
+    <div class="row"><input id="tokenInput" type="password" placeholder="Jeton" autocomplete="off">
+      <button id="tokenBtn">Valider</button></div>
+    <p id="loginErr" class="muted"></p>
+  </div>
+
+  <div id="list" class="hidden"></div>
+  <div id="status" class="hidden"></div>
+
+  <div id="stage" class="hidden">
+    <canvas id="canvas"></canvas>
+    <div id="label" class="hidden"></div>
+  </div>
+  <div id="info" class="hidden"></div>
+  <div id="tools" class="hidden">
+    <button id="bMeasure">Mesurer</button>
+    <button id="bWire">Filaire</button>
+    <button id="bLight">Fond clair</button>
+    <button id="bReset">Recentrer</button>
+  </div>
+  <details id="calib" class="hidden">
+    <summary>Étalonner la taille</summary>
+    <p class="muted">Taille réelle inconnue : mesure un segment dont tu connais la longueur, puis saisis-la.</p>
+    <div class="row"><input id="calibCm" type="number" min="0.1" step="0.1" placeholder="Longueur réelle (cm)">
+      <button id="calibBtn">Appliquer</button></div>
+  </details>
+  <details id="exportBox" class="hidden">
+    <summary>Exporter pour impression 3D (STL / 3MF)</summary>
+    <div class="row">
+      <select id="exFmt"><option value="stl">STL</option><option value="3mf">3MF</option></select>
+      <select id="exAxis">
+        <option value="longest">Plus grande dimension</option>
+        <option value="z">Hauteur</option>
+        <option value="x">Largeur (X)</option>
+        <option value="y">Profondeur (Y)</option>
+      </select>
+      <input id="exSize" type="number" min="1" max="2000" step="1" placeholder="Taille (mm)">
+    </div>
+    <div class="row"><button id="exBtn">Préparer et télécharger</button></div>
+    <div id="report"></div>
+  </details>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const $ = (id) => document.getElementById(id);
+const show = (id, on = true) => $(id).classList.toggle('hidden', !on);
+const params = new URLSearchParams(location.search);
+const embedded = params.get('embed') === '1';   // appli Android : export natif
+const hash = new URLSearchParams(location.hash.slice(1));
+
+let token = hash.get('token') || '';
+try {
+  if (token) { localStorage.setItem('bscan_token', token); }
+  else { token = localStorage.getItem('bscan_token') || ''; }
+} catch (e) { /* stockage indisponible : le jeton reste en mémoire */ }
+if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+// Une adresse rouverte avec un nouveau jeton (même page, seul le # change) doit recharger la page
+addEventListener('hashchange', () => { if (location.hash.includes('token=')) location.reload(); });
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { Authorization: 'Bearer ' + token, ...(opts.headers || {}) } });
+  if (r.status === 401) { token = ''; try { localStorage.removeItem('bscan_token'); } catch (e) {} throw new Error('401'); }
+  return r;
+}
+
+function showLogin(msg = '') {
+  ['list', 'status', 'stage', 'info', 'tools', 'calib', 'exportBox'].forEach((i) => show(i, false));
+  show('login');
+  $('loginErr').textContent = msg;
+}
+$('tokenBtn').onclick = () => {
+  token = $('tokenInput').value.trim();
+  try { localStorage.setItem('bscan_token', token); } catch (e) {}
+  location.reload();
+};
+
+// ---------- Liste des scans ----------
+async function showList() {
+  show('login', false);
+  show('list');
+  $('title').textContent = 'B-Scan';
+  const box = $('list');
+  try {
+    const scans = await (await api('/api/scans')).json();
+    box.replaceChildren();
+    if (!scans.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'Aucun scan pour le moment.'; box.append(p); }
+    for (const s of scans) {
+      const a = document.createElement('a');
+      a.className = 'card';
+      a.href = '/viewer?scan=' + encodeURIComponent(s.id);
+      const t = document.createElement('strong'); t.textContent = s.name + (s.mode === 'piece' ? ' (pièce)' : ' (objet)');
+      const d = document.createElement('div'); d.className = 'muted';
+      d.textContent = `${s.photos} photos · ${s.status} · ${s.message}`;
+      a.append(t, d); box.append(a);
+    }
+  } catch (e) { e.message === '401' ? showLogin('Jeton refusé') : (box.textContent = 'Serveur injoignable'); }
+}
+
+// ---------- Visualiseur ----------
+let scene, camera, renderer, controls, model, modelSize = 1, scaleKnown = false, userFactor = 1;
+let measureOn = false, points = [], markers = [], line = null, lastDist = 0;
+const raycaster = new THREE.Raycaster();
+
+function initThree() {
+  const canvas = $('canvas');
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x14171c);
+  camera = new THREE.PerspectiveCamera(50, 1, 0.01, 1000);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.4));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  camera.add(sun); scene.add(camera);                    // lumière attachée à la caméra
+  controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  new ResizeObserver(resize).observe($('stage'));
+  resize();
+  renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); placeLabel(); });
+}
+function resize() {
+  const s = $('stage'); const w = s.clientWidth, h = s.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+function fit() {
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3()); const c = box.getCenter(new THREE.Vector3());
+  modelSize = Math.max(size.x, size.y, size.z) || 1;
+  controls.target.copy(c);
+  // Distance qui fait tenir la sphère englobante dans le champ, en portrait comme en paysage
+  const vHalf = THREE.MathUtils.degToRad(camera.fov) / 2;
+  const hHalf = Math.atan(Math.tan(vHalf) * camera.aspect);
+  const dist = (size.length() / 2) / Math.sin(Math.min(vHalf, hHalf)) * 1.1;
+  camera.position.copy(c).add(new THREE.Vector3(0.8, 0.6, 1.2).normalize().multiplyScalar(dist));
+  camera.near = modelSize / 200; camera.far = modelSize * 50; camera.updateProjectionMatrix();
+  controls.minDistance = modelSize * 0.05; controls.maxDistance = modelSize * 10;
+  controls.update();
+}
+
+function fmtLength(units) {                    // unités du modèle -> texte lisible
+  const m = scaleKnown ? units : units * userFactor;   // mètres si l'échelle est connue/étalonnée
+  if (!scaleKnown && userFactor === 1) return units.toFixed(3) + ' u (taille réelle inconnue)';
+  return m >= 1 ? m.toFixed(2) + ' m' : m >= 0.01 ? (m * 100).toFixed(1) + ' cm' : (m * 1000).toFixed(1) + ' mm';
+}
+
+function clearMeasure() {
+  markers.forEach((m) => scene.remove(m)); markers = [];
+  if (line) { scene.remove(line); line = null; }
+  points = []; show('label', false);
+}
+function addPoint(p) {
+  if (points.length >= 2) clearMeasure();
+  points.push(p.clone());
+  const m = new THREE.Mesh(new THREE.SphereGeometry(modelSize * 0.008, 12, 12),
+    new THREE.MeshBasicMaterial({ color: 0x4cc2a0, depthTest: false }));
+  m.renderOrder = 10; m.position.copy(p); scene.add(m); markers.push(m);
+  if (points.length === 2) {
+    const g = new THREE.BufferGeometry().setFromPoints(points);
+    line = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0x4cc2a0, depthTest: false }));
+    line.renderOrder = 10; scene.add(line);
+    lastDist = points[0].distanceTo(points[1]);
+    $('label').textContent = fmtLength(lastDist); show('label');
+  }
+}
+function placeLabel() {
+  if (points.length < 2) return;
+  const mid = points[0].clone().add(points[1]).multiplyScalar(0.5).project(camera);
+  const s = $('stage');
+  $('label').style.left = ((mid.x + 1) / 2 * s.clientWidth) + 'px';
+  $('label').style.top = ((1 - mid.y) / 2 * s.clientHeight) + 'px';
+}
+
+// Un tap (sans glisser) en mode mesure pose un point
+let down = null;
+$('canvas').addEventListener('pointerdown', (e) => { down = { x: e.clientX, y: e.clientY }; });
+$('canvas').addEventListener('pointerup', (e) => {
+  if (!measureOn || !down || !model) return;
+  if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
+  const r = $('canvas').getBoundingClientRect();
+  raycaster.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1,
+    -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  const hit = raycaster.intersectObject(model, true)[0];
+  if (hit) addPoint(hit.point);
+});
+
+$('bMeasure').onclick = () => {
+  measureOn = !measureOn; $('bMeasure').classList.toggle('on', measureOn);
+  if (!measureOn) clearMeasure();
+};
+let wire = false;
+$('bWire').onclick = () => {
+  wire = !wire; $('bWire').classList.toggle('on', wire);
+  model.traverse((o) => { if (o.material) [].concat(o.material).forEach((m) => { m.wireframe = wire; }); });
+};
+let light = false;
+$('bLight').onclick = () => {
+  light = !light; $('bLight').classList.toggle('on', light);
+  scene.background = new THREE.Color(light ? 0xeef1f5 : 0x14171c);
+};
+$('bReset').onclick = () => fit();
+$('calibBtn').onclick = () => {
+  const cm = parseFloat($('calibCm').value);
+  if (!(cm > 0) || lastDist <= 0) { $('label').textContent = 'Mesure d’abord un segment'; show('label'); return; }
+  userFactor = (cm / 100) / lastDist;      // mètres par unité du modèle
+  $('label').textContent = fmtLength(lastDist);
+};
+
+$('exBtn').onclick = async () => {
+  const fd = new FormData();
+  fd.append('format', $('exFmt').value);
+  fd.append('axis', $('exAxis').value);
+  if ($('exSize').value) fd.append('target_mm', $('exSize').value);
+  $('exBtn').disabled = true; $('report').textContent = 'Préparation…';
+  try {
+    const r = await api('/api/scans/' + encodeURIComponent(params.get('scan')) + '/export', { method: 'POST', body: fd });
+    if (!r.ok) { $('report').textContent = (await r.json()).detail || 'Échec'; return; }
+    const rep = JSON.parse(r.headers.get('X-BScan-Report') || '{}');
+    const blob = await r.blob();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = ($('title').textContent || 'scan') + '.' + $('exFmt').value; a.click();
+    $('report').textContent = [
+      'Dimensions : ' + (rep.dimensions_mm || []).join(' × ') + ' mm',
+      'Étanche : ' + (rep.etanche ? 'oui' : 'non') + (rep.volume_cm3 != null ? ' · ' + rep.volume_cm3 + ' cm³' : ''),
+      'Fragments supprimés : ' + rep.fragments_supprimes,
+      ...(rep.avertissements || []).map((w) => '⚠ ' + w),
+    ].join('\n');
+  } catch (e) { $('report').textContent = 'Erreur : ' + e.message; }
+  finally { $('exBtn').disabled = false; }
+};
+
+async function showScan(id) {
+  if (!embedded) show('back');
+  show('login', false);
+  let scan;
+  try { scan = await (await api('/api/scans/' + encodeURIComponent(id))).json(); }
+  catch (e) { return e.message === '401' ? showLogin('Jeton refusé') : ($('status').textContent = 'Serveur injoignable'); }
+  $('title').textContent = scan.name;
+  if (scan.status !== 'termine') {                 // calcul en cours : on rafraîchit
+    show('status');
+    $('status').textContent = `${scan.status} · ${scan.message}` + (scan.status === 'calcul' ? ` (${Math.round(scan.progress * 100)} %)` : '');
+    if (scan.status !== 'erreur') setTimeout(() => showScan(id), 3000);
+    return;
+  }
+  show('status', false);
+  show('stage'); show('tools'); show('info');
+  scaleKnown = scan.scale_known;
+  $('info').textContent = scaleKnown ? 'Taille réelle connue (positions ARCore).' : 'Taille réelle inconnue : étalonne pour mesurer en cm.';
+  if (!scaleKnown) show('calib');
+  if (!embedded) show('exportBox');
+  initThree();
+  const buf = await (await api('/api/scans/' + encodeURIComponent(id) + '/model?file=modele.glb')).arrayBuffer();
+  new GLTFLoader().parse(buf, '', (gltf) => {
+    model = gltf.scene;
+    model.traverse((o) => {
+      if (o.geometry && !o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+      if (o.material) [].concat(o.material).forEach((m) => {
+        m.side = THREE.DoubleSide;                 // les maillages de photogrammétrie ont souvent des trous
+        if ('metalness' in m) { m.metalness = 0; m.roughness = 0.85; }   // le glTF par défaut est métallique : noir sans reflets
+      });
+    });
+    scene.add(model); fit();
+  }, () => { show('stage', false); show('status'); $('status').textContent = 'Modèle illisible'; });
+}
+
+// ---------- Démarrage ----------
+if (!token) showLogin();
+else if (params.get('scan')) showScan(params.get('scan'));
+else showList();
+</script>
+</body>
+</html>

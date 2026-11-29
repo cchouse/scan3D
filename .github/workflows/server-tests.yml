@@ -1,0 +1,20 @@
+name: Tests du serveur
+
+on:
+  push:
+    paths: ["server/**", ".github/workflows/server-tests.yml"]
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r server/requirements.txt
+      - name: API, calcul de nuit, export impression
+        run: python server/tests/test_api.py
+      - name: Réparation et mise à l'échelle des maillages
+        run: python server/tests/test_print.py

@@ -1,0 +1,16 @@
+# Serveur
+server/data/
+server/tools/
+server/.venv/
+.venv/
+__pycache__/
+*.pyc
+Lancer-BScan.bat
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+.idea/
+*.iml
+.DS_Store
