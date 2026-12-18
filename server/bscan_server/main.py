@@ -182,7 +182,8 @@ def export_for_print(sid: str, format: str = Form("stl"), target_mm: float | Non
     scan = db.get(sid)
     if not scan or scan["status"] != "termine":
         raise HTTPException(404, "Modèle non disponible")
-    source = scan_dir(sid) / "result" / "modele.obj"
+    res = scan_dir(sid) / "result"
+    source = res / "modele.obj" if (res / "modele.obj").exists() else res / "modele.ply"
     if not source.exists():
         raise HTTPException(404, "Modèle non disponible")
     try:

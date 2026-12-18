@@ -199,11 +199,22 @@ def run(scan: dict, scan_dir: Path, progress: Progress) -> dict:
     _run([mvs["ReconstructMesh"], work / "scene_dense.mvs"], work, log)
 
     progress(0.90, "Application des textures")
-    _run([mvs["TextureMesh"], work / "scene_dense_mesh.mvs",
-          "--export-type", "obj", "-o", out / "modele.obj"], work, log)
+    textured = True
+    try:
+        _run([mvs["TextureMesh"], work / "scene_dense_mesh.mvs",
+              "--export-type", "obj", "-o", out / "modele.obj"], work, log)
+    except PipelineError:
+        # Le maillage existe déjà : on le garde sans texture plutôt que de tout perdre.
+        textured = False
+        with open(log, "a", encoding="utf-8") as f:
+            f.write("\n[B-Scan] TextureMesh a échoué : modèle livré sans texture.\n")
+        raw = work / "scene_dense_mesh.ply"
+        if not raw.exists():
+            raise
+        shutil.copyfile(raw, out / "modele.ply")
 
     files = _export_glb(out)
-    progress(1.0, "Terminé")
+    progress(1.0, "Terminé" if textured else "Terminé (sans texture)")
     return {"files": files, "scale_known": scale_known}
 
 
@@ -211,9 +222,10 @@ def _export_glb(out: Path) -> list[str]:
     try:
         import trimesh
 
-        scene = trimesh.load(out / "modele.obj", force="scene")
+        src = out / "modele.obj" if (out / "modele.obj").exists() else out / "modele.ply"
+        scene = trimesh.load(src, force="scene")
         scene.export(out / "modele.glb")
-    except Exception:  # le GLB est un confort : l'OBJ reste disponible
+    except Exception:  # le GLB est un confort : l'OBJ/PLY reste disponible
         pass
     return sorted(p.name for p in out.iterdir() if p.is_file())
 

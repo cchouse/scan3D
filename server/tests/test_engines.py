@@ -56,7 +56,13 @@ elif name == "DensifyPointCloud":
     Path("scene_dense.mvs").write_bytes(b"mvs")
 elif name == "ReconstructMesh":
     Path("scene_dense_mesh.mvs").write_bytes(b"mvs")
+    Path("scene_dense_mesh.ply").write_text(
+        "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\n"
+        "element face 4\nproperty list uchar int vertex_indices\nend_header\n"
+        "0 0 0\n1 0 0\n0 1 0\n0 0 1\n3 0 1 2\n3 0 1 3\n3 0 2 3\n3 1 2 3\n")
 elif name == "TextureMesh":
+    if os.environ.get("FAKE_TEXTURE_FAIL"):
+        sys.exit(1)
     assert Path("scene_dense_mesh.mvs").exists(), "maillage absent"
     Path(val("-o")).write_text(
         "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nv 0 0 1\nv 1 0 1\nv 1 1 1\nv 0 1 1\n"
@@ -127,6 +133,15 @@ m = next(c for c in cs if c["tool"] == "colmap" and c["args"][0] == "sequential_
 assert "--FeatureMatching.use_gpu" in m["args"], m["args"]
 assert "exhaustive_matcher" not in sequence(cs)
 print("4.x pièce : sequential_matcher OK")
+
+# 3b. TextureMesh plante : on garde le maillage sans texture au lieu d'échouer
+os.environ["FAKE_TEXTURE_FAIL"] = "1"
+res, cs, steps, scan_dir = run_scan("old", "piece", True)
+del os.environ["FAKE_TEXTURE_FAIL"]
+assert "modele.ply" in res["files"] and "modele.glb" in res["files"] and "modele.obj" not in res["files"], res
+assert steps[-1] == "Terminé (sans texture)", steps
+assert "TextureMesh a échoué" in (scan_dir / "logs.txt").read_text(encoding="utf-8")
+print("texture KO : maillage livré sans texture")
 
 # 4. Outil OpenMVS manquant : échec IMMÉDIAT, avant tout calcul COLMAP
 tmp = Path(tempfile.mkdtemp())
