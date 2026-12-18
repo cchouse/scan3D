@@ -44,8 +44,10 @@ function Test-Starts([string]$exe, [string[]]$exeArgs, [string]$expect) {
     $text = $text.Trim()
     if ($text.Length -gt 300) { $text = $text.Substring(0, 300) }
     $crashed = ($code -eq -1073741515) -or ($code -eq -1073741701)
-    $ok = (-not $crashed) -and ($text.Length -gt 0) -and ((-not $expect) -or ($text -match $expect))
-    return @{ Ok = $ok; Crashed = $crashed; Code = $code; Text = $text }
+    # 0xC0E90002 : Windows refuse de lancer le programme (Smart App Control / règle de sécurité)
+    $blocked = ($code -eq -1058471934)
+    $ok = (-not $crashed) -and (-not $blocked) -and ($text.Length -gt 0) -and ((-not $expect) -or ($text -match $expect))
+    return @{ Ok = $ok; Crashed = $crashed; Blocked = $blocked; Code = $code; Text = $text }
 }
 
 Write-Host "== 1/4 Python (via uv) =="
@@ -112,6 +114,7 @@ if ($colmapExe) {
     if ($vcOk) {
         $t = Test-Starts $colmapExe.FullName @("help") "COLMAP"
         if ($t.Ok) { Write-Host "  COLMAP démarre correctement." }
+        elseif ($t.Blocked) { $problems += "Windows BLOQUE COLMAP (code 0xC0E90002) : c'est Smart App Control, qui refuse les programmes non signés. Windows Sécurité > Contrôle des applications et du navigateur > Paramètres de Smart App Control > Désactivé, puis relance installer.bat." }
         else { $problems += "COLMAP est installé mais ne démarre pas (code $($t.Code)). Message : $($t.Text)" }
     } else {
         Write-Host "  (démarrage de COLMAP non vérifié : Visual C++ manque encore)"
@@ -157,7 +160,8 @@ if ($mvsExe) {
     }
     if ($vcOk) {
         $t = Test-Starts (Join-Path $mvsExe.DirectoryName "DensifyPointCloud.exe") @("-h") ""
-        if ($t.Crashed) { $problems += "OpenMVS est installé mais ne démarre pas (code $($t.Code)) : il manque une bibliothèque. $($t.Text)" }
+        if ($t.Blocked) { $problems += "Windows BLOQUE aussi OpenMVS (même cause : Smart App Control)." }
+        elseif ($t.Crashed) { $problems += "OpenMVS est installé mais ne démarre pas (code $($t.Code)) : il manque une bibliothèque. $($t.Text)" }
     }
 } else {
     $problems += "OpenMVS non installé : télécharge la version Windows (sans CUDA) sur github.com/cdcseacave/openMVS/releases et dézippe-la dans $mvsDir"

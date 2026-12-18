@@ -43,6 +43,11 @@ puis redémarrer le serveur : le scan est repris tout seul. Pour une autre erreu
 l'appli (ou `POST /api/scans/{id}/retry`) relance le calcul sans renvoyer les photos. Le détail du calcul est dans
 `data/scans/<id>/logs.txt`.
 
+**« Windows BLOQUE COLMAP » (code 0xC0E90002)** : Smart App Control (Windows 11) refuse les programmes non signés,
+et COLMAP comme OpenMVS ne le sont pas. Réglage : Sécurité Windows > Contrôle des applications et du navigateur >
+Paramètres de Smart App Control. Le désactiver baisse la protection de tout le PC (Microsoft ne propose pas
+d'exception par programme) ; les mises à jour récentes de Windows 11 permettent de le réactiver ensuite.
+
 `http://adresse:8480/api/health` indique aussi si COLMAP et OpenMVS sont trouvés.
 Test sans moteurs installés : `BSCAN_DRY_RUN=1` produit un cube à la place du calcul.
 
