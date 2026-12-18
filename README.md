@@ -28,7 +28,9 @@ bscan/
 1. Dézipper le serveur dans un dossier **simple, sans espaces ni accents** (ex. `C:\BScan\server`).
 2. Double-cliquer sur `installer\installer.bat`. Il installe Python, les dépendances, **COLMAP 3.12.6** et
    **OpenMVS** (téléchargés depuis leurs publications officielles, environ 300 Mo, quelques minutes), puis crée
-   `Lancer-BScan.bat`. Si quelque chose n'a pas pu être installé, il l'écrit en rouge avec la marche à suivre.
+   `Lancer-BScan.bat`. Sur un PC neuf, il installe aussi le « Visual C++ Redistributable » de Microsoft, dont COLMAP
+   a besoin sans le fournir : Windows demande alors une autorisation, il faut l'accepter (sans lui,
+   COLMAP « ne démarre pas »). Si quelque chose n'a pas pu être installé, il l'écrit en rouge avec la marche à suivre.
 3. Double-cliquer sur `Lancer-BScan.bat` : la fenêtre affiche l'adresse, le **jeton**, et si COLMAP et OpenMVS
    sont bien **trouvés**. Pour arrêter le serveur : Ctrl+C dans cette fenêtre ou la fermer.
 
