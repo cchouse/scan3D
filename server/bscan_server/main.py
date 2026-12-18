@@ -140,6 +140,18 @@ def start_scan(sid: str):
     return db.get(sid)
 
 
+@app.post("/api/scans/{sid}/retry", dependencies=[Depends(require_token)])
+def retry_scan(sid: str):
+    """Relance un scan en erreur sans renvoyer les photos."""
+    scan = db.get(sid)
+    if not scan:
+        raise HTTPException(404, "Scan inconnu")
+    if scan["status"] != "erreur":
+        raise HTTPException(409, "Seul un scan en erreur peut être relancé")
+    db.retry(sid)
+    return db.get(sid)
+
+
 @app.get("/api/scans", dependencies=[Depends(require_token)])
 def list_scans():
     return db.list_all()

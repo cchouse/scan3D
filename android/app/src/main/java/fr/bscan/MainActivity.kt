@@ -172,6 +172,11 @@ private fun ListScreen(api: Api, onNew: () -> Unit, onSettings: () -> Unit,
                         if (s.status == "calcul") LinearProgressIndicator(
                             progress = { s.progress.toFloat() }, modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (s.status == "erreur") {
+                                TextButton(onClick = {
+                                    scope.launch { withContext(Dispatchers.IO) { runCatching { api.retry(s.id) } } }
+                                }) { Text("Relancer") }
+                            }
                             if (s.status == "termine") {
                                 TextButton(onClick = { onView(s) }) { Text("Voir en 3D") }
                                 TextButton(onClick = { onPrint(s) }) { Text("Imprimer") }

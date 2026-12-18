@@ -80,4 +80,26 @@ with TestClient(app) as c:
     r = c.post(f"/api/scans/{s2['id']}/export", data={"format": "stl"}, headers=h)
     assert any("inconnue" in w for w in json.loads(r.headers["X-BScan-Report"])["avertissements"])
     assert c.delete(f"/api/scans/{sid}", headers=h).json()["ok"]
+
+    # --- relance d'un scan en erreur (sans renvoyer les photos)
+    from bscan_server import db
+    s3 = c.post("/api/scans", data={"name": "Erreur"}, headers=h).json()["id"]
+    assert c.post(f"/api/scans/{s3}/retry", headers=h).status_code == 409        # pas en erreur
+    assert c.post(f"/api/scans/{s3}/retry").status_code == 401
+    assert c.post("/api/scans/inconnu/retry", headers=h).status_code == 404
+    db.update(s3, status="erreur", message="Échec de colmap.exe (voir logs.txt du scan)")
+    r = c.post(f"/api/scans/{s3}/retry", headers=h)
+    assert r.status_code == 200 and r.json()["status"] == "en_attente", r.text
+    st3 = wait(c, h, s3); print("relance ->", st3["status"])
+    assert st3["status"] == "termine"
+
+    # --- erreur « introuvable » : reprise automatique au redémarrage du serveur
+    s4 = c.post("/api/scans", data={"name": "Moteur absent"}, headers=h).json()["id"]
+    s5 = c.post("/api/scans", data={"name": "Vraie erreur"}, headers=h).json()["id"]
+    db.update(s4, status="erreur", message="COLMAP introuvable : lance installer.bat")
+    db.update(s5, status="erreur", message="Reconstruction impossible : pas assez de recoupement")
+    db.init()                                                   # = redémarrage du serveur
+    assert db.get(s5)["status"] == "erreur"                      # une vraie erreur reste une erreur
+    assert db.get(s4)["status"] in ("en_attente", "calcul", "termine")
+    assert wait(c, h, s4)["status"] == "termine"
 print("TOUS LES TESTS OK")

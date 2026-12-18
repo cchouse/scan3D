@@ -34,6 +34,10 @@ def init() -> None:
             c.execute("ALTER TABLE scans ADD COLUMN scale_known INTEGER DEFAULT 0")
         # Un redémarrage interrompt les calculs en cours : on les remet en file
         c.execute("UPDATE scans SET status='en_attente' WHERE status='calcul'")
+        # Erreur « COLMAP/OpenMVS introuvable » : problème d'installation, pas du scan.
+        # Après correction et redémarrage du serveur, on réessaie tout seul.
+        c.execute("UPDATE scans SET status='en_attente', progress=0, message='Nouvel essai' "
+                  "WHERE status='erreur' AND message LIKE '%introuvable%'")
 
 
 def create(name: str, mode: str, quality: str, schedule: str = "maintenant") -> dict:
@@ -64,6 +68,13 @@ def update(sid: str, **fields) -> None:
     cols = ", ".join(f"{k}=?" for k in fields)
     with _lock, _conn() as c:
         c.execute(f"UPDATE scans SET {cols} WHERE id=?", (*fields.values(), sid))
+
+
+def retry(sid: str) -> None:
+    """Remet un scan en erreur dans la file d'attente (les photos sont déjà sur le serveur)."""
+    with _lock, _conn() as c:
+        c.execute("UPDATE scans SET status='en_attente', progress=0, message='Nouvel essai' "
+                  "WHERE id=? AND status='erreur'", (sid,))
 
 
 def delete(sid: str) -> None:

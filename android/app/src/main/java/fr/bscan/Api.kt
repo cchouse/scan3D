@@ -83,6 +83,11 @@ class Api(private val settings: Settings) {
         exec(request("/api/scans/$scanId/start").post("".toRequestBody()).build())
     }
 
+    /** Relance un scan en erreur : les photos sont déjà sur le serveur, rien à renvoyer. */
+    fun retry(scanId: String) {
+        exec(request("/api/scans/$scanId/retry").post("".toRequestBody()).build())
+    }
+
     fun list(): List<Scan> {
         val arr = JSONArray(exec(request("/api/scans").build()))
         return (0 until arr.length()).map { parse(arr.getJSONObject(it)) }

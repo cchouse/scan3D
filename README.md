@@ -1,4 +1,4 @@
-# B-Scan 0.2.0
+# B-Scan 0.2.1
 
 Scan 3D par photos : l'appli Android capture, le PC calcule. Deux modes dès le départ : **objet** et **pièce**.
 
@@ -23,14 +23,30 @@ bscan/
 
 ## Serveur (PC)
 
-1. Lancer `server/installer/installer.bat` : installe Python (uv) et les dépendances.
-2. Dézipper à la main, dans `server/tools/` :
-   - `colmap/` : COLMAP, version Windows sans CUDA (page « releases » de COLMAP)
-   - `openmvs/` : OpenMVS précompilé (page « releases » d'OpenMVS)
-3. Double-cliquer sur `Lancer-BScan.bat` : le serveur affiche son adresse et son **jeton**.
-4. `http://adresse:8480/api/health` indique si COLMAP et OpenMVS sont bien trouvés.
+**Installation (première fois)**
 
+1. Dézipper le serveur dans un dossier **simple, sans espaces ni accents** (ex. `C:\BScan\server`).
+2. Double-cliquer sur `installer\installer.bat`. Il installe Python, les dépendances, **COLMAP 3.12.6** et
+   **OpenMVS** (téléchargés depuis leurs publications officielles, environ 300 Mo, quelques minutes), puis crée
+   `Lancer-BScan.bat`. Si quelque chose n'a pas pu être installé, il l'écrit en rouge avec la marche à suivre.
+3. Double-cliquer sur `Lancer-BScan.bat` : la fenêtre affiche l'adresse, le **jeton**, et si COLMAP et OpenMVS
+   sont bien **trouvés**. Pour arrêter le serveur : Ctrl+C dans cette fenêtre ou la fermer.
+
+**Mise à jour** : télécharger `B-Scan-serveur.zip` (GitHub > Releases > « Serveur B-Scan (dernière version) »),
+le dézipper **par-dessus** le dossier du serveur (le dossier `data`, avec les scans et le jeton, n'est pas touché),
+relancer `installer.bat`, puis `Lancer-BScan.bat`.
+
+**Scan en erreur** : si le message est « COLMAP introuvable » ou « OpenMVS introuvable », installer les moteurs
+puis redémarrer le serveur : le scan est repris tout seul. Pour une autre erreur, le bouton **Relancer** de
+l'appli (ou `POST /api/scans/{id}/retry`) relance le calcul sans renvoyer les photos. Le détail du calcul est dans
+`data/scans/<id>/logs.txt`.
+
+`http://adresse:8480/api/health` indique aussi si COLMAP et OpenMVS sont trouvés.
 Test sans moteurs installés : `BSCAN_DRY_RUN=1` produit un cube à la place du calcul.
+
+**Versions de COLMAP** : COLMAP 4.x a renommé des options (`SiftExtraction.*` devient `FeatureExtraction.*`).
+Le serveur lit l'aide du programme installé et emploie les noms qu'il connaît, mais seule la 3.12.6 est celle
+que l'installateur fournit.
 
 ### Accès depuis l'extérieur
 

@@ -16,5 +16,7 @@ jobs:
       - run: pip install -r server/requirements.txt
       - name: API, calcul de nuit, export impression
         run: python server/tests/test_api.py
+      - name: Enchaînement COLMAP / OpenMVS (faux moteurs)
+        run: python server/tests/test_engines.py
       - name: Réparation et mise à l'échelle des maillages
         run: python server/tests/test_print.py

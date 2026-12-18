@@ -16,20 +16,23 @@ from . import config
 
 Progress = Callable[[float, str], None]
 
+MVS_TOOLS = ("InterfaceCOLMAP", "DensifyPointCloud", "ReconstructMesh", "TextureMesh")
+
 
 class PipelineError(RuntimeError):
     pass
 
 
-def engines() -> dict:
-    """État des moteurs de calcul (affiché dans /api/health)."""
-    def mvs(name: str) -> bool:
-        exe = Path(config.OPENMVS_DIR) / name if config.OPENMVS_DIR else Path(name)
-        return bool(shutil.which(str(exe)) or shutil.which(str(exe) + ".exe"))
+def _find_mvs(name: str) -> str | None:
+    exe = Path(config.OPENMVS_DIR) / name if config.OPENMVS_DIR else Path(name)
+    return shutil.which(str(exe)) or shutil.which(str(exe) + ".exe")
 
+
+def engines() -> dict:
+    """État des moteurs de calcul (affiché dans /api/health et au démarrage du serveur)."""
     return {
         "colmap": bool(shutil.which(config.COLMAP_EXE)),
-        "openmvs": mvs("DensifyPointCloud") and mvs("ReconstructMesh") and mvs("TextureMesh"),
+        "openmvs": all(_find_mvs(n) for n in MVS_TOOLS),
         "gpu": config.USE_GPU,
     }
 
@@ -44,11 +47,50 @@ def _run(cmd: list, cwd: Path, log: Path) -> None:
 
 
 def _mvs(name: str) -> str:
-    exe = Path(config.OPENMVS_DIR) / name if config.OPENMVS_DIR else Path(name)
-    found = shutil.which(str(exe)) or shutil.which(str(exe) + ".exe")
+    found = _find_mvs(name)
     if not found:
-        raise PipelineError(f"{name} introuvable : installe OpenMVS (voir README)")
+        raise PipelineError(f"{name} introuvable : lance installer.bat (OpenMVS) puis redémarre le serveur")
     return found
+
+
+# --- Compatibilité entre versions de COLMAP -------------------------------------------------
+# COLMAP 4.x a renommé des options : SiftExtraction.use_gpu -> FeatureExtraction.use_gpu,
+# SiftExtraction.max_image_size -> FeatureExtraction.max_image_size,
+# SiftMatching.use_gpu -> FeatureMatching.use_gpu. On lit l'aide du programme installé
+# pour employer les noms qu'il connaît, quelle que soit sa version.
+
+_help_cache: dict[tuple[str, str], str] = {}
+
+
+def _help_text(exe: str, sub: str) -> str:
+    key = (exe, sub)
+    if key not in _help_cache:
+        try:
+            p = subprocess.run([exe, sub, "-h"], capture_output=True, text=True,
+                               errors="replace", timeout=120)
+            _help_cache[key] = (p.stdout or "") + (p.stderr or "")
+        except (OSError, subprocess.SubprocessError):
+            _help_cache[key] = ""
+    return _help_cache[key]
+
+
+def pick_flag(exe: str, sub: str, *candidates: str) -> str | None:
+    """Premier nom d'option reconnu par cette version de COLMAP.
+
+    Aide illisible : on suppose la première candidate. Option absente de l'aide : None.
+    """
+    text = _help_text(exe, sub)
+    if not text:
+        return candidates[0]
+    return next((c for c in candidates if c in text), None)
+
+
+def _opt(exe: str, sub: str, value, *candidates: str) -> list:
+    flag = pick_flag(exe, sub, *candidates)
+    return [flag, value] if flag else []
+
+
+# ---------------------------------------------------------------------------------------------
 
 
 def read_poses(scan_dir: Path) -> dict[str, list[float]]:
@@ -77,6 +119,9 @@ def write_reference_file(poses: dict[str, list[float]], path: Path) -> int:
 
 def run(scan: dict, scan_dir: Path, progress: Progress) -> dict:
     """Lance la reconstruction. Renvoie {"files": [...], "scale_known": bool}."""
+    # Un nouvel essai repart de zéro : une base COLMAP à moitié remplie le ferait échouer
+    shutil.rmtree(scan_dir / "work", ignore_errors=True)
+    shutil.rmtree(scan_dir / "result", ignore_errors=True)
     out = scan_dir / "result"
     out.mkdir(exist_ok=True)
     poses = read_poses(scan_dir)
@@ -84,9 +129,11 @@ def run(scan: dict, scan_dir: Path, progress: Progress) -> dict:
     if config.DRY_RUN:
         return _dry_run(out, progress, len(poses) >= 3)
 
+    # Tout vérifier AVANT de lancer un calcul qui peut durer des heures
     colmap = shutil.which(config.COLMAP_EXE)
     if not colmap:
-        raise PipelineError("COLMAP introuvable : installe-le ou renseigne BSCAN_COLMAP")
+        raise PipelineError("COLMAP introuvable : lance installer.bat puis redémarre le serveur")
+    mvs = {name: _mvs(name) for name in MVS_TOOLS}
 
     gpu = "1" if config.USE_GPU else "0"
     q = config.QUALITY[scan["quality"]]
@@ -100,14 +147,18 @@ def run(scan: dict, scan_dir: Path, progress: Progress) -> dict:
 
     progress(0.05, "Extraction des points de repère")
     _run([colmap, "feature_extractor", "--database_path", db, "--image_path", images,
-          "--ImageReader.single_camera", "1",
-          "--SiftExtraction.max_image_size", q["max_image_size"],
-          "--SiftExtraction.use_gpu", gpu], work, log)
+          *_opt(colmap, "feature_extractor", "1", "--ImageReader.single_camera"),
+          *_opt(colmap, "feature_extractor", q["max_image_size"],
+                "--FeatureExtraction.max_image_size", "--SiftExtraction.max_image_size"),
+          *_opt(colmap, "feature_extractor", gpu,
+                "--FeatureExtraction.use_gpu", "--SiftExtraction.use_gpu")], work, log)
 
     progress(0.20, "Mise en correspondance des photos")
     # Pièce : photos prises en séquence -> appariement par voisinage (bien plus rapide)
     matcher = "sequential_matcher" if scan["mode"] == "piece" else "exhaustive_matcher"
-    _run([colmap, matcher, "--database_path", db, "--SiftMatching.use_gpu", gpu], work, log)
+    _run([colmap, matcher, "--database_path", db,
+          *_opt(colmap, matcher, gpu, "--FeatureMatching.use_gpu", "--SiftMatching.use_gpu")],
+         work, log)
 
     progress(0.40, "Calcul des positions de caméra")
     _run([colmap, "mapper", "--database_path", db, "--image_path", images,
@@ -137,18 +188,18 @@ def run(scan: dict, scan_dir: Path, progress: Progress) -> dict:
     _run([colmap, "image_undistorter", "--image_path", images, "--input_path", model,
           "--output_path", work / "dense", "--output_type", "COLMAP"], work, log)
     scene = work / "scene.mvs"
-    _run([_mvs("InterfaceCOLMAP"), "-i", work / "dense", "-o", scene,
+    _run([mvs["InterfaceCOLMAP"], "-i", work / "dense", "-o", scene,
           "--image-folder", work / "dense" / "images"], work, log)
 
     progress(0.62, "Nuage de points dense")
-    _run([_mvs("DensifyPointCloud"), scene, "--resolution-level", q["resolution_level"]],
+    _run([mvs["DensifyPointCloud"], scene, "--resolution-level", q["resolution_level"]],
          work, log)
 
     progress(0.80, "Création du maillage")
-    _run([_mvs("ReconstructMesh"), work / "scene_dense.mvs"], work, log)
+    _run([mvs["ReconstructMesh"], work / "scene_dense.mvs"], work, log)
 
     progress(0.90, "Application des textures")
-    _run([_mvs("TextureMesh"), work / "scene_dense_mesh.mvs",
+    _run([mvs["TextureMesh"], work / "scene_dense_mesh.mvs",
           "--export-type", "obj", "-o", out / "modele.obj"], work, log)
 
     files = _export_glb(out)

@@ -1,0 +1,36 @@
+name: Paquet du serveur
+
+# À chaque modification du serveur : zip prêt à dézipper sur le PC, publié à un lien fixe
+# (onglet Releases, publication « serveur-latest »).
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", ".github/workflows/server-package.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Créer le zip (sans tests, sans données)
+        run: |
+          cd server
+          zip -r ../B-Scan-serveur.zip . -x "tests/*" "data/*" "tools/*" ".venv/*" "*/__pycache__/*"
+
+      - name: Vérifier le contenu
+        run: |
+          unzip -l B-Scan-serveur.zip | grep -E "run_server.py|installer/installer.ps1|bscan_server/pipeline.py|web/viewer.html"
+          ! unzip -l B-Scan-serveur.zip | grep -E "token.txt|bscan.db|tests/"
+
+      - name: Publier
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: serveur-latest
+          name: Serveur B-Scan (dernière version)
+          body: "À dézipper PAR-DESSUS le dossier du serveur (il garde le dossier data : scans et jeton), puis relancer installer.bat. Commit ${{ github.sha }}."
+          files: B-Scan-serveur.zip
